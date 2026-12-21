@@ -22,6 +22,8 @@ import time
 from typing import List, Optional
 
 import httpx
+
+from app.services.vcell_http import vcell_client
 from langfuse import observe
 
 from app.core.logger import get_logger
@@ -159,7 +161,7 @@ async def fetch_publications_v1() -> List[dict]:
     url = f"{VCELL_API_V1_BASE_URL}/publications"
     logger.info(f"Fetching publications from {url}")
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with vcell_client(timeout=120.0) as client:
         response = await client.get(url)
         response.raise_for_status()
         payload = response.json()

@@ -2,6 +2,8 @@ from urllib.parse import quote
 
 import httpx
 
+from app.services.vcell_http import vcell_client
+
 from app.core.logger import get_logger
 from app.services.vcelldb_service import VCELL_API_V1_BASE_URL
 
@@ -54,7 +56,7 @@ async def get_mapped_vcell_user(auth0_token: str) -> dict:
     """
     url = f"{VCELL_API_V1_BASE_URL}/users/mappedUser"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with vcell_client(timeout=30.0) as client:
         response = await client.get(url, headers=_auth_headers(auth0_token))
         _check_response(response)
         return response.json()
@@ -76,7 +78,7 @@ async def map_vcell_user(auth0_token: str, user_id: str, password: str) -> bool:
     """
     url = f"{VCELL_API_V1_BASE_URL}/users/mapUser"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with vcell_client(timeout=30.0) as client:
         response = await client.post(
             url,
             headers=_auth_headers(auth0_token),
@@ -99,7 +101,7 @@ async def create_vcell_user(auth0_token: str, user_id: str) -> None:
     """
     url = f"{VCELL_API_V1_BASE_URL}/users/newUser"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with vcell_client(timeout=30.0) as client:
         response = await client.post(
             url,
             headers=_auth_headers(auth0_token),
@@ -126,7 +128,7 @@ async def request_vcell_recovery_email(
     """
     url = f"{VCELL_API_V1_BASE_URL}/users/requestRecoveryEmail"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with vcell_client(timeout=30.0) as client:
         # VCell takes both of these as query parameters, not as a request body.
         response = await client.post(
             url,
@@ -154,7 +156,7 @@ async def unmap_vcell_user(auth0_token: str, user_name: str) -> bool:
     # no request body.
     url = f"{VCELL_API_V1_BASE_URL}/users/unmapUser/{quote(user_name, safe='')}"
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with vcell_client(timeout=30.0) as client:
         response = await client.put(url, headers=_auth_headers(auth0_token))
         _check_response(response)
         return response.json() is True
