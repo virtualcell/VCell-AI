@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 import hashlib
+from app.services.vcell_http import vcell_client
 from app.schemas.vcelldb_schema import BiomodelRequestParams, SimulationRequestParams
 from urllib.parse import urlencode, quote
 from langfuse import observe
@@ -134,7 +135,7 @@ async def is_vcell_account_linked(auth0_token: str) -> bool:
 
     url = f"{VCELL_API_V2_BASE_URL}/users/me"
     try:
-        async with httpx.AsyncClient() as client:
+        async with vcell_client() as client:
             response = await client.get(
                 url, headers={"Authorization": f"Bearer {auth0_token}"}
             )
@@ -204,7 +205,7 @@ async def fetch_biomodels(
     includes_private = bool(headers)
 
     # Perform the API request
-    async with httpx.AsyncClient() as client:
+    async with vcell_client() as client:
         response = await client.get(url, headers=headers)
         response.raise_for_status()
         raw_data = response.json()
@@ -252,7 +253,7 @@ async def fetch_simulation_details(
         Simulation: A Simulation object containing simulation details.
     """
     headers = await _vcell_auth_headers(auth0_token)
-    async with httpx.AsyncClient() as client:
+    async with vcell_client() as client:
         response = await client.get(
             f"{VCELL_API_BASE_URL}/biomodel/{params.bmId}/simulation/{params.simId}",
             headers=headers,
@@ -299,7 +300,7 @@ async def get_vcml_file(
                 f"Requesting URL: {url} (attempt {attempt + 1}/{max_retries + 1})"
             )
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with vcell_client(timeout=30.0) as client:
                 response = await client.get(url, headers=headers)
                 logger.info(f"Response status: {response.status_code}")
                 logger.info(f"Response headers: {dict(response.headers)}")
@@ -314,7 +315,11 @@ async def get_vcml_file(
             logger.error(
                 f"HTTP error fetching VCML file for biomodel {biomodel_id}: {e.response.status_code} - {e.response.text}"
             )
-            if attempt == max_retries:
+            # A 4xx won't change on a retry, and VCell's 429 and 503 refusals
+            # (the ones carrying Retry-After) were already retried by it in
+            # vcell_http; each repeat of this route costs 10 tokens of the
+            # shared anonymous budget.
+            if attempt == max_retries or not _worth_retrying(e.response):
                 raise e
             logger.warning(f"Retrying in {2 ** attempt} seconds...")
             await asyncio.sleep(2**attempt)
@@ -341,6 +346,11 @@ async def get_vcml_file(
     raise Exception(
         f"Failed to fetch VCML file for biomodel {biomodel_id} after {max_retries + 1} attempts"
     )
+
+
+def _worth_retrying(response: httpx.Response) -> bool:
+    """A server fault worth another try: a 5xx that isn't one of VCell's Retry-After refusals."""
+    return response.status_code >= 500 and "Retry-After" not in response.headers
 
 
 def _has_defined_molecules(bngl_content: str) -> bool:
@@ -405,7 +415,7 @@ async def get_bngl_file(
                 f"Requesting URL: {url} (attempt {attempt + 1}/{max_retries + 1})"
             )
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with vcell_client(timeout=30.0) as client:
                 response = await client.get(url, headers=headers)
                 logger.info(f"Response status: {response.status_code}")
                 logger.info(f"Response headers: {dict(response.headers)}")
@@ -437,7 +447,11 @@ async def get_bngl_file(
             logger.error(
                 f"HTTP error fetching BNGL file for biomodel {biomodel_id}: {e.response.status_code} - {e.response.text}"
             )
-            if attempt == max_retries:
+            # A 4xx won't change on a retry, and VCell's 429 and 503 refusals
+            # (the ones carrying Retry-After) were already retried by it in
+            # vcell_http; each repeat of this route costs 10 tokens of the
+            # shared anonymous budget.
+            if attempt == max_retries or not _worth_retrying(e.response):
                 raise e
             logger.warning(f"Retrying in {2 ** attempt} seconds...")
             await asyncio.sleep(2**attempt)
@@ -484,7 +498,7 @@ async def get_sbml_file(biomodel_id: str, auth0_token: Optional[str] = None) -> 
         url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.sbml"
         logger.info(f"Requesting SBML file URL: {url}")
 
-        async with httpx.AsyncClient(timeout=180.0) as client:
+        async with vcell_client(timeout=180.0) as client:
             response = await client.get(url, headers=headers)
             response.raise_for_status()
             return response.text
@@ -540,7 +554,7 @@ async def get_diagram_image(
     # which is the correct answer for a caller who can't see it.
     headers = await _vcell_auth_headers(auth0_token)
 
-    async with httpx.AsyncClient() as client:
+    async with vcell_client() as client:
         response = await client.get(
             f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/diagram", headers=headers
         )
@@ -608,7 +622,7 @@ async def fetch_publications() -> List[dict]:
     logger.info(f"Fetching publications from URL: {url}")
     
     try:
-        async with httpx.AsyncClient() as client:
+        async with vcell_client() as client:
             response = await client.get(url)
             response.raise_for_status()
             publications = response.json()

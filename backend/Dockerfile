@@ -9,6 +9,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # 3. Install Poetry
 RUN pip install --no-cache-dir poetry
 
+# The release tag, sent to VCell as VCell-Client-Version (app/services/vcell_http.py)
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 # 4. Set work directory
 WORKDIR /app
 

@@ -37,6 +37,7 @@ jobs:
           docker build \
           --no-cache \
           --file Dockerfile \
+          --build-arg APP_VERSION=${TAG_NAME} \
           --tag ghcr.io/virtualcell/vcell-ai-backend:${TAG_NAME} \
           --label org.opencontainers.image.created=${CREATED} \
           --label org.opencontainers.image.license=MIT \

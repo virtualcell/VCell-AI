@@ -18,7 +18,12 @@ def _mock_client(monkeypatch, handler):
     real = httpx.AsyncClient
 
     def factory(*args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(recording)
+        mock = httpx.MockTransport(recording)
+        transport = kwargs.get("transport")
+        if hasattr(transport, "_inner"):
+            transport._inner = mock  # keep vcell_http's Retry-After layer in the path
+        else:
+            kwargs["transport"] = mock
         return real(*args, **kwargs)
 
     monkeypatch.setattr(svc.httpx, "AsyncClient", factory)
