@@ -61,6 +61,7 @@ async def analyse_biomodel(
     user_prompt: str,
     model: LLMModel = "gemini-model",
     payload: dict = Depends(verify_auth0_token),
+    access_token: str = Depends(get_bearer_token),
 ):
     """
     Endpoint to analyze a biomodel using the LLM service.
@@ -70,7 +71,9 @@ async def analyse_biomodel(
     Returns:
         dict: The analysis result from the LLM service.
     """
-    result = await analyse_biomodel_controller(biomodel_id, user_prompt, model, payload)
+    result = await analyse_biomodel_controller(
+        biomodel_id, user_prompt, model, payload, access_token
+    )
     return {"response": result}
 
 
@@ -79,6 +82,7 @@ async def analyse_vcml(
     biomodel_id: str,
     model: LLMModel = "gemini-model",
     payload: dict = Depends(verify_auth0_token),
+    access_token: str = Depends(get_bearer_token),
 ):
     """
     Endpoint to analyze VCML content for a given biomodel.
@@ -87,7 +91,7 @@ async def analyse_vcml(
     Returns:
         dict: The VCML analysis response.
     """
-    result = await analyse_vcml_controller(biomodel_id, model, payload)
+    result = await analyse_vcml_controller(biomodel_id, model, payload, access_token)
     return {"response": result}
 
 

@@ -39,48 +39,60 @@ async def get_biomodels(
 
 @router.get("/biomodel/{biomodel_id}/simulations", response_model=dict)
 async def get_simulations(
-    biomodel_id: str, params: SimulationRequestParams = Depends()
+    biomodel_id: str,
+    params: SimulationRequestParams = Depends(),
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
 ):
     """
     Endpoint to retrieve simulations for a specific biomodel by biomodel ID.
     """
     params.bmId = biomodel_id
     try:
-        return await get_simulation_details_controller(params)
+        return await get_simulation_details_controller(params, auth0_token)
     except HTTPException as e:
         raise e
 
 
 @router.get("/biomodel/{biomodel_id}/biomodel.vcml", response_model=str)
-async def get_vcml(biomodel_id: str, truncate: bool = False):
+async def get_vcml(
+    biomodel_id: str,
+    truncate: bool = False,
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
+):
     """
     Endpoint to get VCML file contents for a given biomodel.
     """
     try:
-        return await get_vcml_controller(biomodel_id, truncate)
+        return await get_vcml_controller(biomodel_id, truncate, auth0_token)
     except HTTPException as e:
         raise e
 
 
 @router.get("/biomodel/{biomodel_id}/biomodel.bngl", response_model=dict)
-async def get_bngl(biomodel_id: str):
+async def get_bngl(
+    biomodel_id: str,
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
+):
     """
     Endpoint to get BNGL file contents for a given biomodel.
     Returns empty data if the model is not rule-based.
     """
     try:
-        return await get_bngl_controller(biomodel_id)
+        return await get_bngl_controller(biomodel_id, auth0_token)
     except HTTPException as e:
         raise e
 
 
 @router.get("/biomodel/{biomodel_id}/biomodel.sbml", response_model=str)
-async def get_sbml(biomodel_id: str):
+async def get_sbml(
+    biomodel_id: str,
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
+):
     """
     Endpoint to get SBML file contents for a given biomodel.
     """
     try:
-        return await get_sbml_controller(biomodel_id)
+        return await get_sbml_controller(biomodel_id, auth0_token)
     except HTTPException as e:
         raise e
 
@@ -110,12 +122,17 @@ async def get_diagram_image(
 
 
 @router.get("/biomodel/{biomodel_id}/applications/files", response_model=dict)
-async def get_biomodel_applications_files(biomodel_id: str):
+async def get_biomodel_applications_files(
+    biomodel_id: str,
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
+):
     """
     Endpoint to get applications data along with SBML and BNGL file URLs for a given biomodel.
     """
     try:
-        return await get_biomodel_applications_files_controller(biomodel_id)
+        return await get_biomodel_applications_files_controller(
+            biomodel_id, auth0_token
+        )
     except HTTPException as e:
         raise e
 

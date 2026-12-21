@@ -3,6 +3,7 @@ import httpx
 import asyncio
 import re
 import time
+import hashlib
 from app.schemas.vcelldb_schema import BiomodelRequestParams, SimulationRequestParams
 from urllib.parse import urlencode, quote
 from langfuse import observe
@@ -68,6 +69,41 @@ async def check_vcell_connectivity() -> bool:
 
 VCELL_API_V2_BASE_URL = "https://vcell-dev.cam.uchc.edu/api/v2"
 
+# VCell treats a login with no linked account as anonymous, so each uncached
+# check of an unlinked login spends a token of vcell-ai's shared anonymous rate
+# limit. Answers are kept for 60 s, the same lifetime VCell's own limiter uses
+# for this lookup. Keyed by a hash of the token, so no token is held in memory
+# longer than the request that sent it. Failed checks are not cached.
+VCELL_LINK_CACHE_TTL_SECONDS = 60.0
+VCELL_LINK_CACHE_MAX_ENTRIES = 1024
+_vcell_link_cache: dict[str, tuple[float, bool]] = {}
+
+
+def _link_cache_key(auth0_token: str) -> str:
+    return hashlib.sha256(auth0_token.encode("utf-8")).hexdigest()
+
+
+def _cached_link(key: str) -> Optional[bool]:
+    entry = _vcell_link_cache.get(key)
+    if entry is None:
+        return None
+    expires_at, linked = entry
+    if time.monotonic() >= expires_at:
+        _vcell_link_cache.pop(key, None)
+        return None
+    return linked
+
+
+def _cache_link(key: str, linked: bool) -> None:
+    now = time.monotonic()
+    if len(_vcell_link_cache) >= VCELL_LINK_CACHE_MAX_ENTRIES:
+        for stale in [k for k, (exp, _) in _vcell_link_cache.items() if exp <= now]:
+            del _vcell_link_cache[stale]
+        while len(_vcell_link_cache) >= VCELL_LINK_CACHE_MAX_ENTRIES:
+            # dicts keep insertion order: drop the oldest entry
+            del _vcell_link_cache[next(iter(_vcell_link_cache))]
+    _vcell_link_cache[key] = (now + VCELL_LINK_CACHE_TTL_SECONDS, linked)
+
 
 @observe(name="VCELL_ACCOUNT_LINKED")
 async def is_vcell_account_linked(auth0_token: str) -> bool:
@@ -79,6 +115,8 @@ async def is_vcell_account_linked(auth0_token: str) -> bool:
     VCell account reads public data only, so the token is sent only for a linked
     login, and the results include private and shared biomodels only then.
 
+    Answers are cached for 60 s per token (see VCELL_LINK_CACHE_TTL_SECONDS).
+
     Any failure counts as "not linked", so that an outage of this auxiliary call
     can't take down biomodel search: the main query keeps its own
     raise_for_status, so a genuine problem on the data path still surfaces.
@@ -89,6 +127,11 @@ async def is_vcell_account_linked(auth0_token: str) -> bool:
     Returns:
         bool: True when VCell reports the login linked to an account.
     """
+    cache_key = _link_cache_key(auth0_token)
+    cached = _cached_link(cache_key)
+    if cached is not None:
+        return cached
+
     url = f"{VCELL_API_V2_BASE_URL}/users/me"
     try:
         async with httpx.AsyncClient() as client:
@@ -109,6 +152,7 @@ async def is_vcell_account_linked(auth0_token: str) -> bool:
         )
         return False
 
+    _cache_link(cache_key, linked)
     if not linked:
         logger.info("No VCell account linked to this login; querying public data only")
     return linked
@@ -193,19 +237,25 @@ async def fetch_biomodels(
 
 
 @observe(name="FETCH_SIMULATION_DETAILS")
-async def fetch_simulation_details(params: SimulationRequestParams) -> dict:
+async def fetch_simulation_details(
+    params: SimulationRequestParams, auth0_token: Optional[str] = None
+) -> dict:
     """
     Fetch detailed information about a specific simulation for a given biomodel.
 
     Args:
         params (SimulationRequestParams): Contains both biomodel ID and simulation ID.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any; sent
+            to VCell for a linked login (see _vcell_auth_headers).
 
     Returns:
         Simulation: A Simulation object containing simulation details.
     """
+    headers = await _vcell_auth_headers(auth0_token)
     async with httpx.AsyncClient() as client:
         response = await client.get(
-            f"{VCELL_API_BASE_URL}/biomodel/{params.bmId}/simulation/{params.simId}"
+            f"{VCELL_API_BASE_URL}/biomodel/{params.bmId}/simulation/{params.simId}",
+            headers=headers,
         )
         response.raise_for_status()
         return response.json()
@@ -213,7 +263,10 @@ async def fetch_simulation_details(params: SimulationRequestParams) -> dict:
 
 @observe(name="GET_VCML_FILE")
 async def get_vcml_file(
-    biomodel_id: str, truncate: bool = False, max_retries: int = 3
+    biomodel_id: str,
+    truncate: bool = False,
+    max_retries: int = 3,
+    auth0_token: Optional[str] = None,
 ) -> str:
     """
     Fetches the VCML file content for a given biomodel with retry logic.
@@ -222,6 +275,8 @@ async def get_vcml_file(
         biomodel_id (str): ID of the biomodel.
         truncate (bool): Whether to truncate the VCML file.
         max_retries (int): Maximum number of retry attempts.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any; sent
+            to VCell for a linked login (see _vcell_auth_headers).
     Returns:
         str: VCML content of the biomodel.
     """
@@ -236,6 +291,7 @@ async def get_vcml_file(
             "VCell API is not reachable. Please check your network connection and DNS settings."
         )
 
+    headers = await _vcell_auth_headers(auth0_token)
     for attempt in range(max_retries + 1):
         try:
             url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.vcml"
@@ -244,7 +300,7 @@ async def get_vcml_file(
             )
 
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.get(url)
+                response = await client.get(url, headers=headers)
                 logger.info(f"Response status: {response.status_code}")
                 logger.info(f"Response headers: {dict(response.headers)}")
                 response.raise_for_status()
@@ -317,7 +373,7 @@ def _has_defined_molecules(bngl_content: str) -> bool:
 
 @observe(name="GET_BNGL_FILE")
 async def get_bngl_file(
-    biomodel_id: str, max_retries: int = 3
+    biomodel_id: str, max_retries: int = 3, auth0_token: Optional[str] = None
 ) -> str:
     """
     Fetches the BNGL file content for a given biomodel with retry logic.
@@ -325,6 +381,8 @@ async def get_bngl_file(
     Args:
         biomodel_id (str): ID of the biomodel.
         max_retries (int): Maximum number of retry attempts.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any; sent
+            to VCell for a linked login (see _vcell_auth_headers).
     Returns:
         str: BNGL content of the biomodel, or empty string if not rule-based.
     """
@@ -339,6 +397,7 @@ async def get_bngl_file(
             "VCell API is not reachable. Please check your network connection and DNS settings."
         )
 
+    headers = await _vcell_auth_headers(auth0_token)
     for attempt in range(max_retries + 1):
         try:
             url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.bngl"
@@ -347,7 +406,7 @@ async def get_bngl_file(
             )
 
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.get(url)
+                response = await client.get(url, headers=headers)
                 logger.info(f"Response status: {response.status_code}")
                 logger.info(f"Response headers: {dict(response.headers)}")
 
@@ -408,22 +467,25 @@ async def get_bngl_file(
 
 
 @observe(name="GET_SBML_FILE")
-async def get_sbml_file(biomodel_id: str) -> str:
+async def get_sbml_file(biomodel_id: str, auth0_token: Optional[str] = None) -> str:
     """
     Fetches the SBML file content for a given biomodel.
 
     Args:
         biomodel_id (str): ID of the biomodel.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any; sent
+            to VCell for a linked login (see _vcell_auth_headers).
 
     Returns:
         str: SBML content of the biomodel.
     """
+    headers = await _vcell_auth_headers(auth0_token)
     try:
         url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.sbml"
         logger.info(f"Requesting SBML file URL: {url}")
 
         async with httpx.AsyncClient(timeout=180.0) as client:
-            response = await client.get(url)
+            response = await client.get(url, headers=headers)
             response.raise_for_status()
             return response.text
     except httpx.HTTPStatusError as e:
@@ -487,19 +549,23 @@ async def get_diagram_image(
 
 
 @observe(name="FETCH_BIOMODEL_APPLICATIONS_FILES")
-async def fetch_biomodel_applications_files(biomodel_id: str) -> dict:
+async def fetch_biomodel_applications_files(
+    biomodel_id: str, auth0_token: Optional[str] = None
+) -> dict:
     """
     Fetch applications data along with SBML and BNGL file URLs for a given biomodel.
 
     Args:
         biomodel_id (str): ID of the biomodel.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any; lets
+            a linked login list the applications of its private models.
 
     Returns:
         dict: A dictionary containing applications data and file URLs for each application.
     """
     params = BiomodelRequestParams(bmId=biomodel_id)
     logger.info(f"Fetching biomodel applications files for biomodel: {biomodel_id}")
-    biomodel_data = await fetch_biomodels(params)
+    biomodel_data = await fetch_biomodels(params, auth0_token)
     logger.info(f"Biomodel data: {biomodel_data}")
     applications = []
     if biomodel_data.get("data") and len(biomodel_data["data"]) > 0:

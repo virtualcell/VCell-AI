@@ -61,3 +61,124 @@ async def test_biomodel_search_sends_the_token_to_v0_and_no_legacy_exchange(monk
     assert result["includes_private"] is True
     assert result["data"][0]["groupUsers"] == ["a"]
     assert not any("bearerToken" in str(r.url) for r in seen)
+
+
+# --- The linked-account check is cached (each uncached check of an unlinked login costs VCell anonymous budget) ---
+
+
+@pytest.fixture(autouse=True)
+def _empty_link_cache():
+    svc._vcell_link_cache.clear()
+    yield
+    svc._vcell_link_cache.clear()
+
+
+def _users_me(linked):
+    return lambda r: httpx.Response(200, json={"linked": linked, "roles": []})
+
+
+async def test_the_check_is_cached_per_token(monkeypatch):
+    seen = _mock_client(monkeypatch, _users_me(False))
+    assert await svc._vcell_auth_headers("tok") == {}
+    assert await svc._vcell_auth_headers("tok") == {}
+    assert len(seen) == 1
+    # control: a different token is checked on its own
+    assert await svc._vcell_auth_headers("other") == {}
+    assert len(seen) == 2
+
+
+async def test_the_cache_expires(monkeypatch):
+    seen = _mock_client(monkeypatch, _users_me(True))
+    now = [1000.0]
+    monkeypatch.setattr(svc.time, "monotonic", lambda: now[0])
+    await svc._vcell_auth_headers("tok")
+    now[0] += svc.VCELL_LINK_CACHE_TTL_SECONDS - 1
+    await svc._vcell_auth_headers("tok")
+    assert len(seen) == 1
+    now[0] += 2
+    await svc._vcell_auth_headers("tok")
+    assert len(seen) == 2
+
+
+async def test_a_failed_check_is_not_cached(monkeypatch):
+    status = [503]
+    seen = _mock_client(
+        monkeypatch,
+        lambda r: httpx.Response(status[0], json={"linked": True, "roles": []}),
+    )
+    assert await svc._vcell_auth_headers("tok") == {}
+    status[0] = 200
+    assert await svc._vcell_auth_headers("tok") == {"Authorization": "Bearer tok"}
+    assert len(seen) == 2
+
+
+async def test_the_cache_holds_no_raw_token_and_is_bounded(monkeypatch):
+    _mock_client(monkeypatch, _users_me(False))
+    monkeypatch.setattr(svc, "VCELL_LINK_CACHE_MAX_ENTRIES", 3)
+    for i in range(5):
+        await svc._vcell_auth_headers(f"secret-{i}")
+    assert len(svc._vcell_link_cache) == 3
+    assert not any("secret" in k for k in svc._vcell_link_cache)
+
+
+# --- A linked login's token reaches every VCell read, not only search and diagram ---
+
+
+def _linked_vcell(expected_path_suffix, body):
+    def handler(request):
+        if request.url.path == "/api/v2/users/me":
+            return httpx.Response(200, json={"linked": True, "roles": []})
+        assert request.url.path.endswith(expected_path_suffix), request.url.path
+        assert request.headers.get("Authorization") == "Bearer tok"
+        return body(request)
+
+    return handler
+
+
+@pytest.fixture
+def _no_dns(monkeypatch):
+    async def ok():
+        return True
+
+    monkeypatch.setattr(svc, "check_vcell_connectivity", ok)
+
+
+async def test_vcml_sends_the_token(monkeypatch, _no_dns):
+    _mock_client(monkeypatch, _linked_vcell("/biomodel.vcml", lambda r: httpx.Response(200, text="<vcml/>")))
+    assert await svc.get_vcml_file("1", auth0_token="tok") == "<vcml/>"
+
+
+async def test_bngl_sends_the_token(monkeypatch, _no_dns):
+    _mock_client(monkeypatch, _linked_vcell("/biomodel.bngl", lambda r: httpx.Response(404)))
+    assert await svc.get_bngl_file("1", auth0_token="tok") == ""
+
+
+async def test_sbml_sends_the_token(monkeypatch):
+    _mock_client(monkeypatch, _linked_vcell("/biomodel.sbml", lambda r: httpx.Response(200, text="<sbml/>")))
+    assert await svc.get_sbml_file("1", auth0_token="tok") == "<sbml/>"
+
+
+async def test_simulation_details_send_the_token(monkeypatch):
+    _mock_client(monkeypatch, _linked_vcell("/simulation/2", lambda r: httpx.Response(200, json={"key": "2"})))
+    params = svc.SimulationRequestParams(bmId="1", simId="2")
+    assert await svc.fetch_simulation_details(params, auth0_token="tok") == {"key": "2"}
+
+
+async def test_applications_files_send_the_token(monkeypatch):
+    _mock_client(
+        monkeypatch,
+        _linked_vcell("/api/v0/biomodel", lambda r: httpx.Response(200, json=[{"bmKey": "1", "applications": [{"name": "a b"}]}])),
+    )
+    result = await svc.fetch_biomodel_applications_files("1", auth0_token="tok")
+    assert result["total_applications"] == 1
+
+
+async def test_a_vcml_read_without_a_login_sends_no_token(monkeypatch, _no_dns):
+    # control for the tests above: anonymous reads stay anonymous, and make no users/me call
+    def handler(request):
+        assert request.url.path != "/api/v2/users/me"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, text="<vcml/>")
+
+    _mock_client(monkeypatch, handler)
+    assert await svc.get_vcml_file("1") == "<vcml/>"

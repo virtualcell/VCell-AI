@@ -220,10 +220,10 @@ async def execute_tool(name, args, auth0_token: str | None = None):
 
         elif name == "fetch_simulation_details":
             params = SimulationRequestParams(**args)
-            return await fetch_simulation_details(params)
+            return await fetch_simulation_details(params, auth0_token)
 
         elif name == "get_vcml_file":
-            return await get_vcml_file(args["biomodel_id"])
+            return await get_vcml_file(args["biomodel_id"], auth0_token=auth0_token)
 
         elif name == "search_vcell_knowledge_base":
             query = args["query"]

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
 import {
   BarChart3Icon as Diagram3,
   Search,
@@ -46,7 +47,10 @@ export default function DiagramsPage() {
 
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-      const res = await fetch(`${apiUrl}/biomodel/${biomodelId}/diagram/image`);
+      const token = await getOptionalAccessToken();
+      const res = await fetch(`${apiUrl}/biomodel/${biomodelId}/diagram/image`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       const contentType = res.headers.get("content-type");
       if (res.ok && contentType && contentType.startsWith("image")) {
         // If image, create object URL

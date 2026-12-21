@@ -232,7 +232,9 @@ async def get_faq_response(
     return final_response, bmkeys, response.model
 
 
-async def analyse_vcml(biomodel_id: str, virtual_key: str, model: str):
+async def analyse_vcml(
+    biomodel_id: str, virtual_key: str, model: str, auth0_token: str | None = None
+):
     """
     Analyze VCML content for a given biomodel.
 
@@ -240,13 +242,18 @@ async def analyse_vcml(biomodel_id: str, virtual_key: str, model: str):
         biomodel_id (str): The ID of the biomodel to analyze.
         virtual_key (str): The caller's LiteLLM virtual key.
         model (str): The LiteLLM model alias to use.
+        auth0_token (str | None): Verified Auth0 access token for the
+            logged-in user, if any. Needed to analyze a private or shared
+            biomodel's VCML.
     returns:
         str: The VCML analysis response.
     """
     try:
         # Fetch VCML details
         logger.info(f"Fetching VCML file for biomodel: {biomodel_id}")
-        vcml = await get_vcml_file(biomodel_id, truncate=False)
+        vcml = await get_vcml_file(
+            biomodel_id, truncate=False, auth0_token=auth0_token
+        )
         # Analyze VCML with LLM
         logger.info(
             f"Analyzing VCML file for biomodel: {biomodel_id} with content: {str(vcml[:500])}"
@@ -265,7 +272,11 @@ async def analyse_vcml(biomodel_id: str, virtual_key: str, model: str):
 
 
 async def analyse_biomodel(
-    biomodel_id: str, user_prompt: str, virtual_key: str, model: str
+    biomodel_id: str,
+    user_prompt: str,
+    virtual_key: str,
+    model: str,
+    auth0_token: str | None = None,
 ):
     """
     Analyze user query with biomodel context.
@@ -275,6 +286,8 @@ async def analyse_biomodel(
         user_prompt (str): The user's query or request.
         virtual_key (str): The caller's LiteLLM virtual key.
         model (str): The LiteLLM model alias to use.
+        auth0_token (str | None): Verified Auth0 access token for the
+            logged-in user, if any.
     returns:
         str: The AI analysis response.
     """
@@ -291,7 +304,7 @@ async def analyse_biomodel(
         }
         # Fetch biomodel details
         biomodel_params = BiomodelRequestParams(**params_dict)
-        biomodels_info = await fetch_biomodels(biomodel_params)
+        biomodels_info = await fetch_biomodels(biomodel_params, auth0_token)
         # Include relevant biomodel details in the user prompt
         biomodel_info = f"Here is some information about Biomodel {biomodel_id}: {str(biomodels_info)}"
         enhanced_user_prompt = f"{biomodel_info}\n\n{user_prompt}"

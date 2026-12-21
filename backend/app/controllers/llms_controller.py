@@ -82,20 +82,24 @@ async def get_faq_llm_response(
         raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
 
 
-async def analyse_vcml_controller(biomodel_id: str, model: str, payload: dict) -> str:
+async def analyse_vcml_controller(
+    biomodel_id: str, model: str, payload: dict, access_token: str | None = None
+) -> str:
     """
     Controller function to analyze VCML content for a given biomodel.
     Args:
         biomodel_id (str): The ID of the biomodel to analyze.
         model (str): The LiteLLM model alias to use.
         payload (dict): The verified Auth0 token payload for the caller.
+        access_token (str | None): The caller's raw Auth0 access token,
+            forwarded to VCell for a linked login.
     Returns:
         str: The VCML analysis response.
     """
     try:
         supabase = get_supabase_client()
         virtual_key = await _get_virtual_key(payload, supabase)
-        result = await analyse_vcml(biomodel_id, virtual_key, model)
+        result = await analyse_vcml(biomodel_id, virtual_key, model, access_token)
         return result
     except Exception as e:
         if isinstance(e, HTTPException):
@@ -135,7 +139,11 @@ async def analyse_diagram_controller(
 
 
 async def analyse_biomodel_controller(
-    biomodel_id: str, user_prompt: str, model: str, payload: dict
+    biomodel_id: str,
+    user_prompt: str,
+    model: str,
+    payload: dict,
+    access_token: str | None = None,
 ) -> str:
     """
     Controller function to analyze a biomodel using the LLM service.
@@ -144,13 +152,17 @@ async def analyse_biomodel_controller(
         user_prompt (str): The query or input provided by the user.
         model (str): The LiteLLM model alias to use.
         payload (dict): The verified Auth0 token payload for the caller.
+        access_token (str | None): The caller's raw Auth0 access token,
+            forwarded to VCell for a linked login.
     Returns:
         str: The analysis result from the LLM service.
     """
     try:
         supabase = get_supabase_client()
         virtual_key = await _get_virtual_key(payload, supabase)
-        result = await analyse_biomodel(biomodel_id, user_prompt, virtual_key, model)
+        result = await analyse_biomodel(
+            biomodel_id, user_prompt, virtual_key, model, access_token
+        )
         return result
     except Exception as e:
         if isinstance(e, HTTPException):
