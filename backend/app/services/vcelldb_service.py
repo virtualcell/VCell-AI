@@ -66,61 +66,59 @@ async def check_vcell_connectivity() -> bool:
         return False
 
 
-@observe(name="GET_LEGACY_VCELL_TOKEN")
-async def get_legacy_vcell_token(auth0_token: str) -> Optional[str]:
+VCELL_API_V2_BASE_URL = "https://vcell-dev.cam.uchc.edu/api/v2"
+
+
+@observe(name="VCELL_ACCOUNT_LINKED")
+async def is_vcell_account_linked(auth0_token: str) -> bool:
     """
-    Exchanges a verified Auth0 access token for a legacy VCell (v0) API
-    bearer token, which the v0 API requires to identify the user and
-    include their private/shared biomodels in results.
+    Whether this Auth0 login is linked to a VCell account (GET /api/v2/users/me).
 
-    VCell only issues a legacy token to a login that has been linked to a VCell
-    account, so an authenticated but *unlinked* caller gets a 401 here. That is a
-    normal state rather than an error, so this returns None instead of raising and
-    the caller falls back to an anonymous, public-only request. Browsing public
-    biomodels must never depend on having linked an account.
+    VCell's API accepts the caller's Auth0 access token directly; it no longer
+    issues or accepts a separate legacy v0 token. A login that is not linked to a
+    VCell account reads public data only, so the token is sent only for a linked
+    login, and the results include private and shared biomodels only then.
 
-    Any other failure is treated the same way, so that an outage of this auxiliary
-    endpoint can't take down biomodel search: the main query keeps its own
+    Any failure counts as "not linked", so that an outage of this auxiliary call
+    can't take down biomodel search: the main query keeps its own
     raise_for_status, so a genuine problem on the data path still surfaces.
 
     Args:
         auth0_token (str): Verified Auth0 access token.
 
     Returns:
-        Optional[str]: Legacy VCell bearer token to send to the v0 API, or None
-            when one could not be obtained and only public data should be queried.
+        bool: True when VCell reports the login linked to an account.
     """
-    url = f"{VCELL_API_V1_BASE_URL}/users/bearerToken"
-
+    url = f"{VCELL_API_V2_BASE_URL}/users/me"
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.post(
+            response = await client.get(
                 url, headers={"Authorization": f"Bearer {auth0_token}"}
             )
             response.raise_for_status()
-            legacy_token = response.json().get("token")
+            linked = bool(response.json().get("linked"))
     except httpx.HTTPStatusError as e:
-        if e.response.status_code in (401, 403):
-            logger.info(
-                "No VCell account linked to this login; querying public data only"
-            )
-        else:
-            logger.warning(
-                f"Could not get a legacy VCell token (HTTP {e.response.status_code}); "
-                "querying public data only"
-            )
-        return None
-    except httpx.RequestError as e:
         logger.warning(
-            f"Could not reach VCell for a legacy token ({e}); querying public data only"
+            f"Could not check the VCell account (HTTP {e.response.status_code}); "
+            "querying public data only"
         )
-        return None
+        return False
+    except (httpx.RequestError, ValueError) as e:
+        logger.warning(
+            f"Could not check the VCell account ({e}); querying public data only"
+        )
+        return False
 
-    if not legacy_token:
-        logger.warning("VCell returned no legacy token; querying public data only")
-        return None
+    if not linked:
+        logger.info("No VCell account linked to this login; querying public data only")
+    return linked
 
-    return legacy_token
+
+async def _vcell_auth_headers(auth0_token: Optional[str]) -> dict:
+    """The Authorization header for a linked login's Auth0 token, else none (public data only)."""
+    if auth0_token and await is_vcell_account_linked(auth0_token):
+        return {"Authorization": f"Bearer {auth0_token}"}
+    return {}
 
 
 @observe(name="FETCH_BIOMODELS")
@@ -133,8 +131,8 @@ async def fetch_biomodels(
     Args:
         params (BiomodelRequestParams): Request parameters for filtering biomodels.
         auth0_token (Optional[str]): Verified Auth0 access token for the
-            logged-in user, if any. When provided, it is exchanged for a
-            legacy VCell token so the results include the user's private
+            logged-in user, if any. When the login is linked to a VCell account,
+            it is sent to VCell so the results include the user's private
             and shared biomodels in addition to public ones. When omitted,
             only public biomodels are returned.
 
@@ -155,16 +153,11 @@ async def fetch_biomodels(
     # Log the URL being queried
     logger.info(f"Querying URL: {url}")
 
-    # Only attach the legacy token if we actually got one. A logged-in user who
+    # Only send the token for a linked login. A logged-in user who
     # hasn't linked a VCell account falls through to an anonymous request and
     # still gets the public catalogue.
-    headers = {}
-    includes_private = False
-    if auth0_token:
-        legacy_token = await get_legacy_vcell_token(auth0_token)
-        if legacy_token:
-            headers["Authorization"] = f"Bearer {legacy_token}"
-            includes_private = True
+    headers = await _vcell_auth_headers(auth0_token)
+    includes_private = bool(headers)
 
     # Perform the API request
     async with httpx.AsyncClient() as client:
@@ -480,14 +473,10 @@ async def get_diagram_image(
     Returns:
         bytes: The image content (PNG) of the biomodel diagram.
     """
-    # As in fetch_biomodels: without a legacy token we fall back to an anonymous
+    # As in fetch_biomodels: without a linked login we fall back to an anonymous
     # request, which still serves public diagrams. A private one will 403/404,
     # which is the correct answer for a caller who can't see it.
-    headers = {}
-    if auth0_token:
-        legacy_token = await get_legacy_vcell_token(auth0_token)
-        if legacy_token:
-            headers["Authorization"] = f"Bearer {legacy_token}"
+    headers = await _vcell_auth_headers(auth0_token)
 
     async with httpx.AsyncClient() as client:
         response = await client.get(
