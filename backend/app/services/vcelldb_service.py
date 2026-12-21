@@ -6,12 +6,17 @@ import time
 import hashlib
 from app.services.vcell_http import vcell_client
 from app.schemas.vcelldb_schema import BiomodelRequestParams, SimulationRequestParams
-from urllib.parse import urlencode, quote
+from urllib.parse import urlencode, quote, urlparse
+from app.core.config import settings
 from langfuse import observe
 from typing import List, Optional
 
-VCELL_API_BASE_URL = "https://vcell-dev.cam.uchc.edu/api/v0"
-VCELL_API_V1_BASE_URL = "https://vcell-dev.cam.uchc.edu/api/v1"
+# Every VCell address derives from one setting, VCELL_BASE_URL (app/core/config.py).
+VCELL_BASE_URL = settings.VCELL_BASE_URL.rstrip("/")
+VCELL_API_BASE_URL = f"{VCELL_BASE_URL}/api/v0"
+VCELL_API_V1_BASE_URL = f"{VCELL_BASE_URL}/api/v1"
+VCELL_API_V2_BASE_URL = f"{VCELL_BASE_URL}/api/v2"
+VCELL_HOSTNAME = urlparse(VCELL_BASE_URL).hostname
 
 logger = get_logger("vcelldb_service")
 
@@ -53,7 +58,7 @@ async def check_vcell_connectivity() -> bool:
     try:
         import socket
 
-        hostname = "vcell-dev.cam.uchc.edu"
+        hostname = VCELL_HOSTNAME
         logger.info(f"Checking connectivity to {hostname}")
 
         # Try to resolve the hostname
@@ -68,7 +73,6 @@ async def check_vcell_connectivity() -> bool:
         return False
 
 
-VCELL_API_V2_BASE_URL = "https://vcell-dev.cam.uchc.edu/api/v2"
 
 # VCell treats a login with no linked account as anonymous, so each uncached
 # check of an unlinked login spends a token of vcell-ai's shared anonymous rate
@@ -593,9 +597,11 @@ async def fetch_biomodel_applications_files(
         # URL encode the app name for use in query parameters
         encoded_app_name = quote(app_name)
 
-        # Create file URLs
-        bngl_url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.bngl?appname={encoded_app_name}"
-        sbml_url = f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/biomodel.sbml?appname={encoded_app_name}"
+        # Paths on vcell-ai's own API (relative to its base URL), not VCell
+        # addresses: the download goes through the backend, which sends a
+        # linked login's token and identifies vcell-ai to VCell.
+        bngl_url = f"/biomodel/{biomodel_id}/download/bngl?appname={encoded_app_name}"
+        sbml_url = f"/biomodel/{biomodel_id}/download/sbml?appname={encoded_app_name}"
 
         # Add file URLs to the application data
         app_with_files = {**app, "bngl_url": bngl_url, "sbml_url": sbml_url}
@@ -607,6 +613,55 @@ async def fetch_biomodel_applications_files(
         "applications": applications_with_files,
         "total_applications": len(applications_with_files),
     }
+
+
+DOWNLOAD_FORMATS = {
+    "vcml": ("biomodel.vcml", "application/xml"),
+    "sbml": ("biomodel.sbml", "application/xml"),
+    "bngl": ("biomodel.bngl", "text/plain"),
+}
+
+
+@observe(name="DOWNLOAD_BIOMODEL_FILE")
+async def download_biomodel_file(
+    biomodel_id: str,
+    file_format: str,
+    appname: Optional[str] = None,
+    auth0_token: Optional[str] = None,
+) -> tuple[bytes, str]:
+    """
+    Fetch a biomodel's VCML, or an application's SBML or BNGL, unaltered, for
+    the user to download. The frontend no longer links to VCell directly, so
+    the request carries a linked login's token and vcell-ai's VCell-Client
+    header, and VCell's Retry-After is honoured.
+
+    Args:
+        biomodel_id (str): ID (bmKey) of the biomodel.
+        file_format (str): "vcml", "sbml" or "bngl" (DOWNLOAD_FORMATS).
+        appname (Optional[str]): Application name, for SBML and BNGL.
+        auth0_token (Optional[str]): Verified Auth0 access token, if any.
+
+    Returns:
+        tuple[bytes, str]: The file's bytes and its media type.
+
+    Raises:
+        ValueError: For an unknown format.
+        httpx.HTTPStatusError: VCell's own error, passed on.
+    """
+    if file_format not in DOWNLOAD_FORMATS:
+        raise ValueError(f"Unknown format: {file_format}")
+    file_name, media_type = DOWNLOAD_FORMATS[file_format]
+    params = {"appname": appname} if appname and file_format != "vcml" else None
+
+    headers = await _vcell_auth_headers(auth0_token)
+    async with vcell_client(timeout=180.0) as client:
+        response = await client.get(
+            f"{VCELL_API_BASE_URL}/biomodel/{biomodel_id}/{file_name}",
+            params=params,
+            headers=headers,
+        )
+        response.raise_for_status()
+        return response.content, media_type
 
 
 @observe(name="FETCH_PUBLICATIONS")

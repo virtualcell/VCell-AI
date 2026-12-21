@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
-from typing import List, Optional
+from typing import List, Literal, Optional
 from app.core.auth import get_optional_auth0_token
 from app.schemas.vcelldb_schema import BiomodelRequestParams, SimulationRequestParams
 from app.controllers.vcelldb_controller import (
@@ -11,6 +11,7 @@ from app.controllers.vcelldb_controller import (
     get_diagram_url_controller,
     get_diagram_image_controller,
     get_biomodel_applications_files_controller,
+    download_biomodel_file_controller,
     get_publications_controller,
     get_biomodel_publications_controller,
     get_biomodel_summary_controller,
@@ -119,6 +120,23 @@ async def get_diagram_image(
     and shared biomodels.
     """
     return await get_diagram_image_controller(biomodel_id, auth0_token)
+
+
+@router.get("/biomodel/{biomodel_id}/download/{file_format}")
+async def download_biomodel_file(
+    biomodel_id: str,
+    file_format: Literal["vcml", "sbml", "bngl"],
+    appname: Optional[str] = None,
+    auth0_token: Optional[str] = Depends(get_optional_auth0_token),
+):
+    """
+    Download a biomodel's VCML, or an application's SBML or BNGL (pass
+    `appname`), as VCell exports it. Goes through vcell-ai rather than straight
+    to VCell, so a linked login's private models download too.
+    """
+    return await download_biomodel_file_controller(
+        biomodel_id, file_format, appname, auth0_token
+    )
 
 
 @router.get("/biomodel/{biomodel_id}/applications/files", response_model=dict)

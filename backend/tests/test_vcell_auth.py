@@ -187,3 +187,56 @@ async def test_a_vcml_read_without_a_login_sends_no_token(monkeypatch, _no_dns):
 
     _mock_client(monkeypatch, handler)
     assert await svc.get_vcml_file("1") == "<vcml/>"
+
+
+# --- Downloads go through vcell-ai (the frontend no longer links to VCell) ---
+
+
+async def test_a_download_sends_the_token_appname_and_client_header(monkeypatch):
+    def handler(request):
+        if request.url.path == "/api/v2/users/me":
+            return httpx.Response(200, json={"linked": True, "roles": []})
+        assert request.url.path == "/api/v0/biomodel/1/biomodel.sbml"
+        assert request.url.params["appname"] == "App 1"
+        assert request.headers["Authorization"] == "Bearer tok"
+        assert request.headers["VCell-Client"] == "vcell-ai"
+        return httpx.Response(200, content=b"<sbml/>")
+
+    _mock_client(monkeypatch, handler)
+    content, media_type = await svc.download_biomodel_file("1", "sbml", "App 1", "tok")
+    assert content == b"<sbml/>" and media_type == "application/xml"
+
+
+async def test_a_vcml_download_ignores_appname(monkeypatch):
+    def handler(request):
+        assert request.url.path == "/api/v0/biomodel/1/biomodel.vcml"
+        assert "appname" not in request.url.params
+        return httpx.Response(200, content=b"<vcml/>")
+
+    _mock_client(monkeypatch, handler)
+    assert (await svc.download_biomodel_file("1", "vcml", "App 1"))[0] == b"<vcml/>"
+
+
+async def test_an_unknown_download_format_is_refused(monkeypatch):
+    seen = _mock_client(monkeypatch, lambda r: httpx.Response(200))
+    with pytest.raises(ValueError):
+        await svc.download_biomodel_file("1", "omex")
+    assert seen == []
+
+
+async def test_applications_files_point_at_vcell_ai_not_vcell(monkeypatch):
+    _mock_client(monkeypatch, lambda r: httpx.Response(200, json=[{"bmKey": "1", "applications": [{"name": "a b"}]}]))
+    app = (await svc.fetch_biomodel_applications_files("1"))["applications"][0]
+    assert app["sbml_url"] == "/biomodel/1/download/sbml?appname=a%20b"
+    assert app["bngl_url"] == "/biomodel/1/download/bngl?appname=a%20b"
+
+
+def test_every_vcell_address_derives_from_the_setting():
+    import app.services.publications_service as pubs
+    import app.services.vcell_identity_service as ident
+
+    base = svc.settings.VCELL_BASE_URL.rstrip("/")
+    assert svc.VCELL_API_BASE_URL == f"{base}/api/v0"
+    assert svc.VCELL_API_V2_BASE_URL == f"{base}/api/v2"
+    assert pubs.VCELL_API_V1_BASE_URL == ident.VCELL_API_V1_BASE_URL == f"{base}/api/v1"
+    assert svc.VCELL_HOSTNAME in base

@@ -4,6 +4,7 @@ import XMLViewer from "react-xml-viewer";
 import { MarkdownRenderer } from "./markdown-renderer";
 import { Button } from "@/components/ui/button";
 import { getAccessToken } from "@auth0/nextjs-auth0/client";
+import { biomodelDownloadPath, downloadFromApi } from "@/lib/download-from-api";
 
 interface VCMLSectionProps {
   biomodelId: string;
@@ -49,8 +50,9 @@ export const VCMLSection: React.FC<VCMLSectionProps> = ({ biomodelId }) => {
   }, [biomodelId]);
 
   const handleDownload = () => {
-    const vcellUrl = `https://vcell-dev.cam.uchc.edu/api/v0/biomodel/${biomodelId}/biomodel.vcml`;
-    window.open(vcellUrl, "_blank");
+    downloadFromApi(biomodelDownloadPath(biomodelId, "vcml")).catch((err) =>
+      window.alert(err.message),
+    );
   };
 
   return (
