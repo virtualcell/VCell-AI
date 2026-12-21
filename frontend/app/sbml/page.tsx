@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
+import { biomodelDownloadPath, downloadFromApi } from "@/lib/download-from-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -69,8 +70,10 @@ export default function SBMLPage() {
     }
   };
 
-  const handleOpenInNewTab = (url: string) => {
-    window.open(url, "_blank");
+  // app.sbml_url / app.bngl_url are paths on vcell-ai's API (its download endpoint)
+  const handleOpenInNewTab = (path: string) => {
+    setError("");
+    downloadFromApi(path).catch((err) => setError(err.message));
   };
 
   return (

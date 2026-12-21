@@ -36,6 +36,7 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { useUser } from "@auth0/nextjs-auth0/client";
 import { LoginRequiredDialog } from "@/components/login-required-dialog";
 import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
+import { biomodelDownloadPath, downloadFromApi } from "@/lib/download-from-api";
 import { useChatHistory } from "@/hooks/use-chat-history";
 
 interface Simulation {
@@ -364,8 +365,9 @@ export default function BiomodelDetailPage() {
                 <div className="flex gap-2.5">
                   <button
                     onClick={() => {
-                      const vcellUrl = `https://vcell-dev.cam.uchc.edu/api/v0/biomodel/${data?.bmKey}/biomodel.vcml`;
-                      window.open(vcellUrl, "_blank");
+                      downloadFromApi(
+                        biomodelDownloadPath(String(data?.bmKey), "vcml"),
+                      ).catch((err) => window.alert(err.message));
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-blue-600 text-blue-700 bg-white font-semibold shadow-sm transition-colors hover:bg-blue-50 text-sm"
                   >
@@ -584,11 +586,14 @@ export default function BiomodelDetailPage() {
                   <CollapsibleContent>
                     <ul className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-1">
                       {data.applications?.map((app) => {
-                        const encodedAppName = encodeURIComponent(
-                          app.name || "",
-                        );
-                        const bnglUrl = `https://vcell-dev.cam.uchc.edu/api/v0/biomodel/${data.bmKey}/biomodel.bngl?appname=${encodedAppName}`;
-                        const sbmlUrl = `https://vcell-dev.cam.uchc.edu/api/v0/biomodel/${data.bmKey}/biomodel.sbml?appname=${encodedAppName}`;
+                        const download = (format: "bngl" | "sbml") =>
+                          downloadFromApi(
+                            biomodelDownloadPath(
+                              String(data.bmKey),
+                              format,
+                              app.name || "",
+                            ),
+                          ).catch((err) => window.alert(err.message));
                         return (
                           <li
                             key={app.key}
@@ -610,13 +615,13 @@ export default function BiomodelDetailPage() {
                             </span>
                             <div className="flex gap-2 mt-1">
                               <button
-                                onClick={() => window.open(bnglUrl, "_blank")}
+                                onClick={() => download("bngl")}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-green-600 text-green-700 bg-white font-semibold shadow-sm transition-colors hover:bg-green-50 text-xs"
                               >
                                 Download BNGL
                               </button>
                               <button
-                                onClick={() => window.open(sbmlUrl, "_blank")}
+                                onClick={() => download("sbml")}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-600 text-blue-700 bg-white font-semibold shadow-sm transition-colors hover:bg-blue-50 text-xs"
                               >
                                 Download SBML

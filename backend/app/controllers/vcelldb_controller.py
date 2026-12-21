@@ -1,3 +1,5 @@
+import re
+
 import httpx
 from typing import List, Optional
 from fastapi import HTTPException, Response
@@ -11,6 +13,7 @@ from app.services.vcelldb_service import (
     get_diagram_url,
     get_diagram_image,
     fetch_biomodel_applications_files,
+    download_biomodel_file,
     fetch_publications,
     fetch_biomodel_publications,
     _get_publications_index,
@@ -305,3 +308,50 @@ async def get_publications_controller() -> List[dict]:
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _download_file_name(biomodel_id: str, file_format: str, appname: Optional[str]) -> str:
+    """A safe attachment name: <bmKey>[_<application>].<format>."""
+    stem = biomodel_id
+    if appname and file_format != "vcml":
+        stem = f"{biomodel_id}_{appname}"
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "biomodel"
+    return f"{stem}.{file_format}"
+
+
+async def download_biomodel_file_controller(
+    biomodel_id: str,
+    file_format: str,
+    appname: Optional[str] = None,
+    auth0_token: Optional[str] = None,
+) -> Response:
+    """
+    Controller for a VCML/SBML/BNGL download through vcell-ai. VCell's own
+    error status is passed on (404 for an unknown or private model, 429/503 when
+    VCell refuses after vcell_http's retries), with VCell's message where it has one.
+    """
+    try:
+        content, media_type = await download_biomodel_file(
+            biomodel_id, file_format, appname, auth0_token
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except httpx.HTTPStatusError as e:
+        status = e.response.status_code
+        headers = {}
+        if "Retry-After" in e.response.headers:
+            headers["Retry-After"] = e.response.headers["Retry-After"]
+        detail = (
+            "VCell is busy; try again shortly."
+            if status in (429, 503)
+            else f"VCell could not provide the {file_format.upper()} file ({status})."
+        )
+        raise HTTPException(status_code=status, detail=detail, headers=headers or None)
+    except httpx.RequestError:
+        raise HTTPException(status_code=502, detail="Error communicating with VCell API.")
+    file_name = _download_file_name(biomodel_id, file_format, appname)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )

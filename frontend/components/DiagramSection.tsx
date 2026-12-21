@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { BarChart3Icon as Diagram3, Search, Loader2 } from "lucide-react";
 import { MarkdownRenderer } from "./markdown-renderer";
 import { getAccessToken } from "@auth0/nextjs-auth0/client";
+import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
 
 interface DiagramSectionProps {
   biomodelId: string;
@@ -15,6 +16,38 @@ export const DiagramSection: React.FC<DiagramSectionProps> = ({
   const [diagramAnalysis, setDiagramAnalysis] = useState<string>("");
   const [isAnalysisLoading, setIsAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
+  const [imageUrl, setImageUrl] = useState<string>("");
+
+  // The image comes through vcell-ai's backend, not straight from VCell, so a
+  // signed-in user's token travels with it (private models' diagrams load).
+  // An <img src> can't send an Authorization header, hence fetch + object URL.
+  useEffect(() => {
+    let objectUrl = "";
+    let cancelled = false;
+    const fetchDiagramImage = async () => {
+      setIsLoading(true);
+      setError("");
+      try {
+        const token = await getOptionalAccessToken();
+        const res = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/biomodel/${biomodelId}/diagram/image`,
+          { headers: token ? { Authorization: `Bearer ${token}` } : undefined },
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        objectUrl = URL.createObjectURL(await res.blob());
+        if (!cancelled) setImageUrl(objectUrl);
+      } catch {
+        if (!cancelled) setError("Failed to load diagram image.");
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+    if (biomodelId) fetchDiagramImage();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [biomodelId]);
 
   useEffect(() => {
     const fetchDiagramAnalysis = async () => {
@@ -70,10 +103,7 @@ export const DiagramSection: React.FC<DiagramSectionProps> = ({
               <div className="text-red-500 text-center p-3">{error}</div>
             ) : (
               <img
-                src={
-                  `https://vcell-dev.cam.uchc.edu/api/v0/biomodel/${biomodelId}/diagram` ||
-                  "/placeholder.svg"
-                }
+                src={imageUrl || "/placeholder.svg"}
                 alt="Biomodel Diagram"
                 className="max-w-full h-auto mx-auto"
                 onError={() => setError("Failed to load diagram image.")}

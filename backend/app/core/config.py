@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     SUPABASE_URL: Optional[str] = None
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
 
+    # VCell site whose API vcell-ai reads (no trailing slash, no /api).
+    # dev: https://vcell-dev.cam.uchc.edu; prod (from 2027-01-05): https://vcell.cam.uchc.edu
+    VCELL_BASE_URL: str = "https://vcell-dev.cam.uchc.edu"
+
     # LiteLLM Proxy Config
     LITELLM_URL: str = "http://litellm:4000"
     LITELLM_MASTER_KEY: Optional[str] = None
