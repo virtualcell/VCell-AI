@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,8 +49,10 @@ export default function SBMLPage() {
     setError("");
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      const token = await getOptionalAccessToken();
       const res = await fetch(
         `${apiUrl}/biomodel/${biomodelId}/applications/files`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : undefined },
       );
       if (!res.ok) {
         setError(`Failed to fetch applications data.`);

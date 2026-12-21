@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Network, Loader2 } from "lucide-react";
+import { getOptionalAccessToken } from "@/lib/get-optional-access-token";
 
 interface BnglVisualizerSectionProps {
   biomodelId: string;
@@ -20,7 +21,10 @@ export const BnglVisualizerSection: React.FC<BnglVisualizerSectionProps> = ({
       setError("");
       try {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-        const res = await fetch(`${apiUrl}/biomodel/${biomodelId}/biomodel.bngl`);
+        const token = await getOptionalAccessToken();
+        const res = await fetch(`${apiUrl}/biomodel/${biomodelId}/biomodel.bngl`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
 
         if (res.ok) {
           const data = await res.json();

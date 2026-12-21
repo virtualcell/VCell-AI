@@ -50,14 +50,16 @@ async def get_biomodels_controller(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def get_simulation_details_controller(params: SimulationRequestParams) -> dict:
+async def get_simulation_details_controller(
+    params: SimulationRequestParams, auth0_token: Optional[str] = None
+) -> dict:
     """
     Controller function to fetch detailed simulation data for a biomodel.
     Raises:
         HTTPException: If the VCell API request fails.
     """
     try:
-        simulation = await fetch_simulation_details(params)
+        simulation = await fetch_simulation_details(params, auth0_token)
         return simulation
     except httpx.HTTPStatusError as e:
         raise HTTPException(
@@ -72,19 +74,23 @@ async def get_simulation_details_controller(params: SimulationRequestParams) -> 
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def get_vcml_controller(biomodel_id: str, truncate: bool = False) -> str:
+async def get_vcml_controller(
+    biomodel_id: str, truncate: bool = False, auth0_token: Optional[str] = None
+) -> str:
     """
     Controller function to fetch the contents of the VCML file for a biomodel.
     Raises:
         HTTPException: If the URL cannot be generated.
     """
     try:
-        return await get_vcml_file(biomodel_id, truncate)
+        return await get_vcml_file(biomodel_id, truncate, auth0_token=auth0_token)
     except Exception as e:
         raise HTTPException(status_code=500, detail="Error fetching VCML URL.")
 
 
-async def get_bngl_controller(biomodel_id: str) -> dict:
+async def get_bngl_controller(
+    biomodel_id: str, auth0_token: Optional[str] = None
+) -> dict:
     """
     Controller function to fetch the contents of the BNGL file for a biomodel.
     Returns:
@@ -94,20 +100,22 @@ async def get_bngl_controller(biomodel_id: str) -> dict:
         HTTPException: If the VCell API request fails.
     """
     try:
-        bngl_content = await get_bngl_file(biomodel_id)
+        bngl_content = await get_bngl_file(biomodel_id, auth0_token=auth0_token)
         return {"data": bngl_content}
     except Exception as e:
         raise HTTPException(status_code=500, detail="Error fetching BNGL file.")
 
 
-async def get_sbml_controller(biomodel_id: str) -> str:
+async def get_sbml_controller(
+    biomodel_id: str, auth0_token: Optional[str] = None
+) -> str:
     """
     Controller function to fetch the contents of the SBML file for a biomodel.
     Raises:
         HTTPException: If the URL cannot be generated.
     """
     try:
-        return await get_sbml_file(biomodel_id)
+        return await get_sbml_file(biomodel_id, auth0_token)
     except Exception as e:
         raise HTTPException(status_code=500, detail="Error fetching SBML URL.")
 
@@ -145,14 +153,16 @@ async def get_diagram_image_controller(
         raise HTTPException(status_code=500, detail="Error fetching diagram image.")
 
 
-async def get_biomodel_applications_files_controller(biomodel_id: str) -> dict:
+async def get_biomodel_applications_files_controller(
+    biomodel_id: str, auth0_token: Optional[str] = None
+) -> dict:
     """
     Controller function to fetch applications data along with SBML and BNGL file URLs for a biomodel.
     Raises:
         HTTPException: If the VCell API request fails.
     """
     try:
-        return await fetch_biomodel_applications_files(biomodel_id)
+        return await fetch_biomodel_applications_files(biomodel_id, auth0_token)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
             raise HTTPException(status_code=404, detail="Biomodel not found.")

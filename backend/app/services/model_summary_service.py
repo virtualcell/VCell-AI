@@ -244,6 +244,8 @@ async def collect_summary_inputs(bm_key: str) -> dict:
     Raises:
         ValueError: If the biomodel is not in the catalogue.
     """
+    # Deliberately anonymous: summaries are precomputed and shared by every
+    # user, so they must be built from public data only, never a user's token.
     result = await fetch_biomodels(BiomodelRequestParams(bmId=str(bm_key), maxRows=1))
     models = result.get("data") or []
     if not models:
