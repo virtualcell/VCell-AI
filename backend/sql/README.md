@@ -44,6 +44,64 @@ already enable row-level security (RLS).
    keys. Escalate possible personal data exposure to the incident owner.
    Keep records, logs and credentials out of the PR.
 
+## Fix and verify sensitive_columns_exposed in SQL Editor
+
+1. Expand [the Security Advisor finding](https://supabase.com/dashboard/project/jgihatfppinstknxzdkk/advisors/security).
+   Check the exact schema, table and column names. The alert alone does not
+   identify the table here or establish that anyone accessed it. Use the
+   following scripts **only if the finding names public.users** and direct
+   client access is unnecessary. For another table, review its grants and
+   policies with its owner before changing access.
+2. In [SQL Editor](https://supabase.com/dashboard/project/jgihatfppinstknxzdkk/sql/new),
+   open a blank query, paste the verification query below and click **Run**.
+   Keep this tab for comparison. Confirm the backend has its own service-role
+   grants for reading, inserting and updating users. Review any existing RLS
+   policies. The repository expects no client policies on this table.
+3. In a separate blank query, paste the entire repair below and click **Run**.
+   This replaces the users-only ALTER step above. It enables RLS and removes
+   direct grants from both client roles and PUBLIC (all roles). It preserves
+   explicit service_role grants. RLS bypass alone does not grant table access.
+
+**Repair (repairs/restrict_users.sql)**
+
+```sql
+-- Manual repair only for a confirmed backend-only public.users table.
+BEGIN;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+REVOKE ALL PRIVILEGES ON TABLE public.users FROM anon, authenticated, PUBLIC;
+COMMIT;
+```
+
+**Verification (checks/users_access.sql)**
+
+```sql
+-- Metadata only. Includes inherited and column-level privileges.
+SELECT r.rolname, c.relrowsecurity AS rls_enabled,
+       has_any_column_privilege(r.oid, c.oid, 'SELECT') AS can_read,
+       has_any_column_privilege(r.oid, c.oid, 'INSERT') AS can_insert,
+       has_any_column_privilege(r.oid, c.oid, 'UPDATE') AS can_update,
+       has_table_privilege(r.oid, c.oid, 'DELETE') AS can_delete,
+       has_table_privilege(r.oid, c.oid, 'TRUNCATE') AS can_truncate
+FROM pg_catalog.pg_roles r
+CROSS JOIN pg_catalog.pg_class c
+WHERE c.oid = 'public.users'::regclass
+  AND r.rolname IN ('anon', 'authenticated', 'service_role')
+ORDER BY r.rolname;
+```
+
+4. Rerun the verification query. Expect three rows with **rls_enabled = true**.
+   For **anon** and **authenticated** every `can_*` field should be false.
+   For **service_role** expect can_read, can_insert and can_update to be true.
+   These fields check privileges independently of RLS. If a row is missing,
+   a query fails or privileges differ, check the project, role memberships
+   and grants before claiming success. Avoid adding broad client policies.
+5. Refresh Security Advisor. Confirm both sensitive_columns_exposed and
+   rls_disabled_in_public are absent for the target. Test returning and new
+   login and chat. Review logs and role changes and rotate potentially exposed
+   LiteLLM keys if users were readable. Keep personal data and keys out of GitHub.
+
+See [Supabase API security guidance](https://supabase.com/docs/guides/api/securing-your-api).
+
 ## Verify the change
 
 - Rerun the audit and refresh Security Advisor. Confirm RLS is enabled on
