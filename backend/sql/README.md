@@ -1,15 +1,17 @@
 # Responding to a Supabase RLS alert
 
-Merging this guide changes no database settings. The SQL files in this directory
+Merging this PR changes no database settings. The SQL files in this directory
 document a manually managed schema. Check the live project even if the files
 already enable row-level security (RLS).
 
 ## Identify and contain the exposure
 
-1. Match the project reference in Security Advisor to the deployment's Supabase
+1. Match the project reference in [VCellAI Security Advisor](https://supabase.com/dashboard/project/jgihatfppinstknxzdkk/advisors/security) to the deployment's Supabase
    URL. Check whether development and production share a database before testing.
    Record the flagged table and alert date privately.
-2. Run [the read-only audit](checks/rls.sql) in the project's SQL Editor.
+2. Open the [VCellAI SQL Editor](https://supabase.com/dashboard/project/jgihatfppinstknxzdkk/sql/new).
+   Start a new query, paste [the read-only audit](checks/rls.sql), click **Run**
+   and look for rows where `rls_enabled` is false.
    Compare disabled tables with the current Advisor findings. If the alert
    has cleared, investigate the exposure window before closing the incident.
 3. For each affected table, check existing policies in the dashboard, grants
@@ -18,12 +20,19 @@ already enable row-level security (RLS).
    Existing policies become active when RLS is enabled. Review unexpected
    policies with the owner. A blank proposal for a disabled table means
    its access requirements need separate review.
-4. For a confirmed backend-only table, run just its reviewed `proposed_sql`
-   in the SQL Editor. For example, if the affected table is `public.users`:
+4. In **SQL Editor**, open a separate blank query. Copy only the matching
+   `ALTER TABLE` lines from [003_enable_rls.sql](003_enable_rls.sql) for
+   confirmed backend-only tables. For example, if only `public.users` is
+   affected, paste just this line and click **Run**.
 
    ```sql
-   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+   ALTER TABLE IF EXISTS public.users ENABLE ROW LEVEL SECURITY;
    ```
+
+   Check the result for errors. A successful command can skip a missing table
+   because of `IF EXISTS`. Rerun the audit and confirm the exact table appears
+   with `rls_enabled = true`. Refresh Security Advisor and check that
+   `rls_disabled_in_public` has cleared for that table.
 
    With no policies, [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)
    denies normal client roles access to rows. The [backend](../app/core/singleton.py)
