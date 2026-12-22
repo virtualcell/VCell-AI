@@ -319,6 +319,31 @@ def _download_file_name(biomodel_id: str, file_format: str, appname: Optional[st
     return f"{stem}.{file_format}"
 
 
+def _download_error_detail(
+    status: int,
+    biomodel_id: str,
+    file_format: str,
+    appname: Optional[str],
+    signed_in: bool,
+) -> str:
+    """What the user is told when VCell refuses a download."""
+    if status in (429, 503):
+        return "VCell is busy; try again shortly."
+    if status == 404:
+        # VCell answers 404 alike for a model that doesn't exist, a private one
+        # the caller can't see, and an unknown application: it can't tell us which.
+        what = f"Biomodel {biomodel_id}"
+        if appname and file_format != "vcml":
+            what += f" (application '{appname}')"
+        if signed_in:
+            return (
+                f"{what} was not found, or you don't have access to it. "
+                "Private models need a VCell account linked to your login."
+            )
+        return f"{what} was not found, or it is private. Sign in to download your own private models."
+    return f"VCell could not provide the {file_format.upper()} file ({status})."
+
+
 async def download_biomodel_file_controller(
     biomodel_id: str,
     file_format: str,
@@ -341,10 +366,8 @@ async def download_biomodel_file_controller(
         headers = {}
         if "Retry-After" in e.response.headers:
             headers["Retry-After"] = e.response.headers["Retry-After"]
-        detail = (
-            "VCell is busy; try again shortly."
-            if status in (429, 503)
-            else f"VCell could not provide the {file_format.upper()} file ({status})."
+        detail = _download_error_detail(
+            status, biomodel_id, file_format, appname, signed_in=auth0_token is not None
         )
         raise HTTPException(status_code=status, detail=detail, headers=headers or None)
     except httpx.RequestError:
