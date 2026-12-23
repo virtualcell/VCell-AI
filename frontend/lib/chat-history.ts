@@ -109,21 +109,20 @@ export const deleteConversation = (
   id: string,
 ): Conversation[] => conversations.filter((conv) => conv.id !== id);
 
-// Replaces biomodel IDs in an assistant reply with markdown, skipping IDs
-// already inside a markdown link's URL (e.g. the /search/${bmId} link the
-// LLM already renders for the model name) to avoid corrupting that link.
+// Makes the biomodel IDs in an assistant reply bold. The pattern also finds
+// links, addresses, code and math, and they are returned unchanged: the stars
+// would be visible in them, and an address with stars in it doesn't work.
 export const formatBiomodelIds = (
   content: string,
   bmkeys: string[],
 ): string => {
   if (!bmkeys || bmkeys.length === 0) return content;
 
-  let formattedContent = content;
-  bmkeys.forEach((bmId) => {
-    const replacementString = `**${bmId}**`;
-    const idRegex = new RegExp(`(?<!/search/)\\b${bmId}\\b`, "g");
-    formattedContent = formattedContent.replace(idRegex, replacementString);
-  });
+  const ids = new Set(bmkeys.map(String));
+  const pattern =
+    /\[[^\]]*\]\([^)]*\)|https?:\/\/\S+|\/\d+|`+[^`]+`+|\$+[^$]+\$+|\b\d+\b/g;
 
-  return formattedContent;
+  return content.replace(pattern, (match) =>
+    ids.has(match) ? `**${match}**` : match,
+  );
 };

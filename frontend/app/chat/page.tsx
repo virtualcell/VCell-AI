@@ -95,9 +95,9 @@ export default function ChatPage() {
       faqId: "how-to-create-account",
     },
     {
-      label: "How to model FrapBindings in VCell Software?",
+      label: "How to model FRAP binding in VCell Software?",
       icon: <FileText className="h-3 w-3 mr-2" />,
-      value: "How to model FrapBindings in VCell Software?",
+      value: "How to model FRAP binding in VCell Software?",
       faqId: "how-to-frap-bindings",
     },
     {

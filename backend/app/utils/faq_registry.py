@@ -42,9 +42,9 @@ FAQ_REGISTRY: dict[str, FaqDefinition] = {
         "args": {"query": "How to create an account on VCell Software?", "limit": 5},
     },
     "how-to-frap-bindings": {
-        "question": "How to model FrapBindings in VCell Software?",
+        "question": "How to model FRAP binding in VCell Software?",
         "tool": "search_vcell_knowledge_base",
-        "args": {"query": "How to model FrapBindings in VCell Software?", "limit": 5},
+        "args": {"query": "How to model FRAP binding in VCell Software?", "limit": 5},
     },
     "how-to-moving-boundaries": {
         "question": "How to model Moving Boundaries in VCell Software?",

@@ -1,6 +1,7 @@
 from app.core.logger import get_logger
 import httpx
 import asyncio
+import html
 import re
 import time
 import hashlib
@@ -170,6 +171,28 @@ async def _vcell_auth_headers(auth0_token: Optional[str]) -> dict:
     return {}
 
 
+def _unescape_html(value):
+    """
+    Undo the HTML escaping in all texts of a VCell API response.
+
+    The API returns annotations like "cloned from &apos;Tutorial_FRAP&apos;",
+    which would be shown exactly like that.
+
+    Args:
+        value: A parsed JSON value.
+
+    Returns:
+        The same value, with e.g. an apostrophe instead of "&apos;".
+    """
+    if isinstance(value, str):
+        return html.unescape(value)
+    if isinstance(value, list):
+        return [_unescape_html(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _unescape_html(item) for key, item in value.items()}
+    return value
+
+
 @observe(name="FETCH_BIOMODELS")
 async def fetch_biomodels(
     params: BiomodelRequestParams, auth0_token: Optional[str] = None
@@ -216,6 +239,7 @@ async def fetch_biomodels(
 
     # Extract biomodels list (assuming API returns a list directly)
     biomodels = raw_data if isinstance(raw_data, list) else raw_data.get("data", [])
+    biomodels = _unescape_html(biomodels)
 
     # The legacy VCell API has a bug where, for a model shared with several
     # people, groupUsers repeats the caller's own name once per share instead
