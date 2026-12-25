@@ -286,6 +286,7 @@ def get_similar_chunks(
                     "score": point.score,
                     "file_name": point.payload.get("file_name", ""),
                     "chunk": point.payload.get("chunk", ""),
+                    "source_url": point.payload.get("source_url", ""),
                 }
             )
 
