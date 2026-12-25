@@ -133,13 +133,18 @@ def extract_biomodel_links(raw: dict) -> List[dict]:
         return []
 
     rows = []
+    seen_bm_keys = set()
     for reference in raw.get("biomodelRefs") or []:
         bm_key = reference.get("bmKey")
         if bm_key is None:
             continue
+        bm_key_int = int(bm_key)
+        if bm_key_int in seen_bm_keys:
+            continue
+        seen_bm_keys.add(bm_key_int)
         rows.append(
             {
-                "bm_key": int(bm_key),
+                "bm_key": bm_key_int,
                 "pub_key": int(pub_key),
                 "model_name": _clean_text(reference.get("name")),
                 "owner_name": _clean_text(reference.get("ownerName")),
