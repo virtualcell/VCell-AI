@@ -11,6 +11,14 @@ from app.core.singleton import get_qdrant_client
 
 client = get_qdrant_client()
 
+SCROLL_PAGE_SIZE = 1000
+
+
+def _file_name_filter(file_name: str) -> Filter:
+    return Filter(
+        must=[FieldCondition(key="file_name", match=MatchValue(value=file_name))]
+    )
+
 
 def create_qdrant_collection(collection_name: str, vector_size: int, distance: str):
     """
@@ -77,6 +85,35 @@ def search_qdrant_points(
     return {"status": "success", "message": search_result}
 
 
+def scroll_qdrant_points(
+    collection_name: str,
+    file_name: str | None = None,
+    with_payload: bool | list[str] = True,
+):
+    """
+    Read every matching point in a collection, following Qdrant's page offsets.
+
+    Args:
+        collection_name (str): The name of the collection to read.
+        file_name (str | None): Only return points belonging to this file.
+        with_payload (bool | list[str]): Whether to return payloads, or which keys.
+    """
+    scroll_filter = _file_name_filter(file_name) if file_name is not None else None
+    points = []
+    offset = None
+    while True:
+        page, offset = client.scroll(
+            collection_name=collection_name,
+            scroll_filter=scroll_filter,
+            limit=SCROLL_PAGE_SIZE,
+            offset=offset,
+            with_payload=with_payload,
+        )
+        points.extend(page)
+        if offset is None:
+            return points
+
+
 def delete_qdrant_documents(collection_name: str, file_name: str):
     """
     Delete a document from a collection in Qdrant.
@@ -87,15 +124,6 @@ def delete_qdrant_documents(collection_name: str, file_name: str):
     """
     client.delete(
         collection_name=collection_name,
-        points_selector=FilterSelector(
-            filter=Filter(
-                must=[
-                    FieldCondition(
-                        key="file_name",
-                        match=MatchValue(value=file_name),
-                    ),
-                ],
-            )
-        ),
+        points_selector=FilterSelector(filter=_file_name_filter(file_name)),
     )
     return {"status": "success", "message": file_name + " deleted successfully."}
