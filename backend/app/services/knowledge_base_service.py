@@ -10,6 +10,7 @@ from app.services.qdrant_service import (
     create_qdrant_collection,
     insert_qdrant_points,
     search_qdrant_points,
+    scroll_qdrant_points,
     delete_qdrant_documents,
 )
 from langfuse import observe
@@ -81,11 +82,7 @@ def get_knowledge_base_files(collection_name: str = KB_COLLECTION_NAME):
     """
     try:
         # Get all points from the collection
-        points = qdrant_client.scroll(
-            collection_name=collection_name,
-            limit=1000,  # Adjust as needed
-            with_payload=True,
-        )[0]
+        points = scroll_qdrant_points(collection_name, with_payload=["file_name"])
 
         # Extract unique file names from payloads
         file_names = set()
@@ -303,22 +300,16 @@ def get_file_chunks(file_name: str, collection_name: str = KB_COLLECTION_NAME):
         collection_name (str): The name of the collection to search in.
     """
     try:
-        # Get all points from the collection
-        points = qdrant_client.scroll(
-            collection_name=collection_name, limit=1000, with_payload=True
-        )[0]
+        points = scroll_qdrant_points(collection_name, file_name=file_name)
 
-        # Filter points for the specific file
-        file_chunks = []
-        for point in points:
-            if point.payload and point.payload.get("file_name") == file_name:
-                file_chunks.append(
-                    {
-                        "chunk_index": point.payload.get("chunk_index", 0),
-                        "chunk": point.payload.get("chunk", ""),
-                        "total_chunks": point.payload.get("total_chunks", 0),
-                    }
-                )
+        file_chunks = [
+            {
+                "chunk_index": point.payload.get("chunk_index", 0),
+                "chunk": point.payload.get("chunk", ""),
+                "total_chunks": point.payload.get("total_chunks", 0),
+            }
+            for point in points
+        ]
 
         # Sort by chunk index
         file_chunks.sort(key=lambda x: x["chunk_index"])
