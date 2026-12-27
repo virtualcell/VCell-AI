@@ -171,3 +171,71 @@ async def test_none_content_becomes_empty_string(monkeypatch, fake_tool):
     )
 
     assert text == ""
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        '{"owner": "scha',
+        '["schaff"]',
+        "null",
+        # Python refuses to read an integer this long.
+        '{"startRow": ' + "9" * 5000 + "}",
+    ],
+    ids=["cut off", "list", "null", "huge number"],
+)
+async def test_invalid_arguments_are_sent_back_to_the_model(monkeypatch, fake_tool, arguments):
+    """The model gets a chance to correct a broken call instead of the request failing."""
+    llm = _install(
+        monkeypatch,
+        [
+            _completion(
+                tool_calls=[
+                    _tool_call("c1", "fetch_biomodels", arguments),
+                    _tool_call("c2", "fetch_biomodels", '{"owner": "ion"}'),
+                ]
+            ),
+            _completion(tool_calls=[_tool_call("c3", "fetch_biomodels", '{"owner": "schaff"}')]),
+            _completion(content="Found one model."),
+        ],
+    )
+
+    text, bmkeys, _ = await get_response_with_tools(
+        [{"role": "user", "content": "find models by schaff"}], "vk", MODEL
+    )
+
+    assert text == "Found one model."
+    assert bmkeys == ["key-for-schaff"]
+    # Only the valid calls run.
+    assert fake_tool == [
+        ("fetch_biomodels", {"owner": "ion"}),
+        ("fetch_biomodels", {"owner": "schaff"}),
+    ]
+    assistant, first, second = llm.requests[1]["messages"][2:5]
+    assert first["tool_call_id"] == "c1"
+    assert "JSON object" in first["content"]
+    assert second["tool_call_id"] == "c2"
+    # The history that goes back to the provider holds only valid JSON.
+    assert [c["function"]["arguments"] for c in assistant["tool_calls"]] == [
+        "{}",
+        '{"owner": "ion"}',
+    ]
+
+
+async def test_empty_arguments_run_a_tool_without_parameters(monkeypatch, fake_tool):
+    llm = _install(
+        monkeypatch,
+        [
+            _completion(tool_calls=[_tool_call("c1", "fetch_publications", "")]),
+            _completion(content="Here are the publications."),
+        ],
+    )
+
+    text, _, _ = await get_response_with_tools(
+        [{"role": "user", "content": "list publications"}], "vk", MODEL
+    )
+
+    assert text == "Here are the publications."
+    assert fake_tool == [("fetch_publications", {})]
+    sent = llm.requests[1]["messages"][2]["tool_calls"][0]
+    assert sent["function"]["arguments"] == "{}"
