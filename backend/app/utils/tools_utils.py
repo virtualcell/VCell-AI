@@ -1,4 +1,8 @@
 from typing import List
+
+import httpx
+from pydantic import ValidationError
+
 from app.services.vcelldb_service import (
     fetch_biomodels,
     fetch_simulation_details,
@@ -189,6 +193,29 @@ ToolsDefinitions = [
 ]
 
 
+def _tool_error(name: str, error: Exception) -> dict:
+    """
+    Describe a failed tool call to the model. Exception text can hold URLs and
+    internal addresses, so only the parts that help the model are passed on.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        reason = f"VCell answered with HTTP status {error.response.status_code}"
+    elif isinstance(error, ValidationError) and error.title in (
+        BiomodelRequestParams.__name__,
+        SimulationRequestParams.__name__,
+    ):
+        reason = "invalid arguments: " + "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+            for item in error.errors()
+        )
+    else:
+        reason = type(error).__name__
+    return {
+        "error": f"{name} failed ({reason}). This is not an empty result: "
+        "do not tell the user that nothing was found."
+    }
+
+
 # Tool Executor Function
 async def execute_tool(name, args, auth0_token: str | None = None):
     """
@@ -200,7 +227,8 @@ async def execute_tool(name, args, auth0_token: str | None = None):
             logged-in user, if any. Forwarded to tools that support
             including the user's private/shared data.
     Returns:
-        The result of the function call.
+        The result of the function call, or a dict with an "error" message
+        if the call failed.
     """
     try:
         if name == "fetch_biomodels":
@@ -235,10 +263,8 @@ async def execute_tool(name, args, auth0_token: str | None = None):
             return await fetch_publications()
 
         else:
-            return {}
+            return {"error": f"Unknown tool: {name}"}
 
     except Exception as e:
-        if name == "fetch_biomodels" or name == "fetch_simulation_details":
-            return []
-        else:
-            return {}
+        logger.error(f"Tool {name} failed: {str(e)}", exc_info=True)
+        return _tool_error(name, e)
