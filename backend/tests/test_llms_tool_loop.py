@@ -171,3 +171,113 @@ async def test_none_content_becomes_empty_string(monkeypatch, fake_tool):
     )
 
     assert text == ""
+
+
+async def test_non_biomodel_tool_after_fetch_biomodels_keeps_bmkeys(monkeypatch):
+    async def execute_tool(name, args, auth0_token):
+        if name == "fetch_biomodels":
+            return {"unique_model_keys (bmkey)": ["273924831", "271989751"]}
+        if name == "fetch_simulation_details":
+            return {"key": "263874941", "ownerName": "Juliajessica"}
+        return {"status": "success", "chunks": []}
+
+    monkeypatch.setattr(llms_service, "execute_tool", execute_tool)
+    _install(
+        monkeypatch,
+        [
+            _completion(
+                tool_calls=[
+                    _tool_call("c1", "fetch_biomodels", '{"bmName": "calcium"}'),
+                    _tool_call(
+                        "c2",
+                        "search_vcell_knowledge_base",
+                        '{"query": "spatial stochastic", "limit": 5}',
+                    ),
+                ]
+            ),
+            _completion(
+                tool_calls=[
+                    _tool_call(
+                        "c3",
+                        "fetch_simulation_details",
+                        '{"bmId": "273924831", "simId": "263874941"}',
+                    )
+                ]
+            ),
+            _completion(content="Found calcium models 273924831 and 271989751."),
+        ],
+    )
+
+    _, bmkeys, _ = await get_response_with_tools(
+        [{"role": "user", "content": "find calcium models and explain simulations"}],
+        "vk",
+        MODEL,
+    )
+
+    assert bmkeys == ["273924831", "271989751"]
+
+
+async def test_multiple_biomodel_calls_accumulate_and_deduplicate_bmkeys(monkeypatch):
+    results = [
+        {"unique_model_keys (bmkey)": ["111", "222"]},
+        {"unique_model_keys (bmkey)": ["222", "333"]},
+    ]
+
+    async def execute_tool(name, args, auth0_token):
+        return results.pop(0)
+
+    monkeypatch.setattr(llms_service, "execute_tool", execute_tool)
+    _install(
+        monkeypatch,
+        [
+            _completion(
+                tool_calls=[
+                    _tool_call("c1", "fetch_biomodels", '{"bmName": "calcium"}'),
+                    _tool_call("c2", "fetch_biomodels", '{"bmName": "calmodulin"}'),
+                ]
+            ),
+            _completion(content="Compared 111, 222, and 333."),
+        ],
+    )
+
+    _, bmkeys, _ = await get_response_with_tools(
+        [{"role": "user", "content": "compare calcium and calmodulin models"}],
+        "vk",
+        MODEL,
+    )
+
+    assert bmkeys == ["111", "222", "333"]
+
+
+async def test_empty_followup_biomodel_search_preserves_earlier_bmkeys(monkeypatch):
+    results = [
+        {"unique_model_keys (bmkey)": ["111"]},
+        {"unique_model_keys (bmkey)": []},
+    ]
+
+    async def execute_tool(name, args, auth0_token):
+        return results.pop(0)
+
+    monkeypatch.setattr(llms_service, "execute_tool", execute_tool)
+    _install(
+        monkeypatch,
+        [
+            _completion(
+                tool_calls=[_tool_call("c1", "fetch_biomodels", '{"bmName": "calcium"}')]
+            ),
+            _completion(
+                tool_calls=[
+                    _tool_call("c2", "fetch_biomodels", '{"bmName": "calcium-exact"}')
+                ]
+            ),
+            _completion(content="Closest match is 111."),
+        ],
+    )
+
+    _, bmkeys, _ = await get_response_with_tools(
+        [{"role": "user", "content": "find calcium exact model"}],
+        "vk",
+        MODEL,
+    )
+
+    assert bmkeys == ["111"]

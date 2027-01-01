@@ -116,6 +116,7 @@ async def get_response_with_tools(
     logger.info(f"User prompt: {user_prompt}")
 
     bmkeys = []
+    seen_bmkeys = set()
 
     # The model may need several tool rounds (search, then search again with
     # different arguments when the first result is empty). Gemini does this
@@ -151,9 +152,15 @@ async def get_response_with_tools(
 
             logger.info(f"Tool Result: {str(result)[:500]}")
 
-            # Extract bmkeys only if result is a dictionary and contains the expected key
+            # Accumulate unique biomodel keys across tool calls and rounds so a
+            # later tool result without them does not overwrite earlier ones.
             if isinstance(result, dict):
-                bmkeys = result.get("unique_model_keys (bmkey)", [])
+                new_keys = result.get("unique_model_keys (bmkey)")
+                if isinstance(new_keys, list):
+                    for key in new_keys:
+                        if key not in seen_bmkeys:
+                            seen_bmkeys.add(key)
+                            bmkeys.append(key)
 
             # Send the result back to the model
             messages.append(
