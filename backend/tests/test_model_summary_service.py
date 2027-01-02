@@ -140,19 +140,29 @@ class TestPublicationCleaning:
 
 
 class TestPubmedParsing:
-    def test_splits_batched_response_by_pmid(self):
-        text = (
-            "1. PLoS One. 2021.\n\nFirst title.\n\nFirst abstract body.\n\n"
-            "DOI: 10.1/x\nPMID: 33735291\n\n"
-            "2. Biophys J. 2020.\n\nSecond title.\n\nSecond abstract body.\n\n"
-            "PMID: 32255775\n"
-        )
-        abstracts = _parse_pubmed_abstracts(text)
+    def test_maps_each_abstract_to_its_pmid(self):
+        # The first abstract has a line starting like a record number, which
+        # cut it in two when this read PubMed's plain-text format.
+        xml = """<?xml version="1.0" ?>
+<PubmedArticleSet>
+<PubmedArticle><MedlineCitation><PMID Version="1">20100891</PMID><Article><Abstract>
+<AbstractText>We combine our companion paper (Falkenburger et al.
+2010. J. Gen. Physiol.) with new data on PIP<sub>2</sub> synthesis.</AbstractText>
+</Abstract></Article></MedlineCitation></PubmedArticle>
+<PubmedArticle><MedlineCitation><PMID Version="1">19447092</PMID><Article><Abstract>
+<AbstractText Label="METHODS">We imaged PKA.</AbstractText>
+<AbstractText Label="RESULTS">PKA was in dendritic shafts.</AbstractText>
+</Abstract></Article></MedlineCitation></PubmedArticle>
+<PubmedArticle><MedlineCitation><PMID Version="1">1</PMID><Article/></MedlineCitation></PubmedArticle>
+</PubmedArticleSet>"""
 
-        assert set(abstracts) == {"33735291", "32255775"}
-        assert "First abstract body." in abstracts["33735291"]
-        assert "PMID:" not in abstracts["33735291"]
-        assert "Second abstract body." in abstracts["32255775"]
+        assert _parse_pubmed_abstracts(xml) == {
+            "20100891": (
+                "We combine our companion paper (Falkenburger et al.\n"
+                "2010. J. Gen. Physiol.) with new data on PIP2 synthesis."
+            ),
+            "19447092": "METHODS: We imaged PKA.\nRESULTS: PKA was in dendritic shafts.",
+        }
 
     def test_returns_nothing_for_an_error_body(self):
         assert _parse_pubmed_abstracts("ID list is empty!") == {}

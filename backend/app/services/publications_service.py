@@ -20,6 +20,7 @@ import asyncio
 import re
 import time
 from typing import List, Optional
+from xml.etree import ElementTree
 
 import httpx
 
@@ -174,34 +175,43 @@ async def fetch_publications_v1() -> List[dict]:
     return payload
 
 
-def _parse_pubmed_abstracts(text: str) -> dict:
+def _parse_pubmed_abstracts(xml: str | bytes) -> dict:
     """
-    Split a PubMed `rettype=abstract&retmode=text` response into per-PMID text.
+    Read the abstracts out of a PubMed `retmode=xml` response.
 
-    Records are numbered ("1. ", "2. ", ...) and each carries its own `PMID:`
-    line, which is what maps a block back to the publication that asked for it.
+    XML rather than the plain-text format, which has no reliable record
+    separator: its text is wrapped, so a line inside an abstract can start like
+    a record number ("2010. J. Gen. Physiol."), and in large batches PubMed
+    leaves out the line break between some records.
 
     Args:
-        text (str): The raw efetch response body.
+        xml (str | bytes): The raw efetch response body.
 
     Returns:
-        dict: PubMed id -> abstract text.
+        dict: PubMed id -> abstract text. Articles without an abstract are left out.
     """
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as e:
+        logger.warning(f"PubMed response is not valid XML: {str(e)}")
+        return {}
+
     abstracts = {}
-    starts = [match.start() for match in re.finditer(r"(?m)^\d+\.\s", text)]
+    for article in root.iterfind("PubmedArticle"):
+        pubmed_id = article.findtext("MedlineCitation/PMID")
 
-    for index, start in enumerate(starts):
-        end = starts[index + 1] if index + 1 < len(starts) else len(text)
-        block = text[start:end].strip()
+        # A structured abstract has one element per section, with its heading
+        # ("METHODS") in the Label attribute. itertext() keeps the text inside
+        # inline markup such as <i> and <sup>.
+        sections = []
+        for section in article.iterfind("MedlineCitation/Article/Abstract/AbstractText"):
+            text = "".join(section.itertext()).strip()
+            if text:
+                label = section.get("Label")
+                sections.append(f"{label}: {text}" if label else text)
 
-        pmid_match = re.search(r"(?m)^PMID:\s*(\d+)", block)
-        if not pmid_match:
-            continue
-
-        # Drop the trailing PMID/DOI bookkeeping lines; keep the prose above them.
-        body = block[: pmid_match.start()].strip()
-        if body:
-            abstracts[pmid_match.group(1)] = body
+        if pubmed_id and sections:
+            abstracts[pubmed_id] = "\n".join(sections)
 
     return abstracts
 
@@ -235,12 +245,11 @@ async def fetch_pubmed_abstracts(pubmed_ids: List[str]) -> dict:
                     params={
                         "db": "pubmed",
                         "id": ",".join(batch),
-                        "rettype": "abstract",
-                        "retmode": "text",
+                        "retmode": "xml",
                     },
                 )
                 response.raise_for_status()
-                abstracts.update(_parse_pubmed_abstracts(response.text))
+                abstracts.update(_parse_pubmed_abstracts(response.content))
             except Exception as e:
                 logger.warning(
                     f"PubMed batch starting at {offset} failed ({len(batch)} ids): {str(e)}"
