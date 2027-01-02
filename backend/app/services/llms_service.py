@@ -152,7 +152,7 @@ async def get_response_with_tools(
             logger.info(f"Tool Result: {str(result)[:500]}")
 
             # Extract bmkeys only if result is a dictionary and contains the expected key
-            if isinstance(result, dict):
+            if isinstance(result, dict) and result.get("status") != "error":
                 bmkeys = result.get("unique_model_keys (bmkey)", [])
 
             # Send the result back to the model

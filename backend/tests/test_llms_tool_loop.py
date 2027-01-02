@@ -146,6 +146,33 @@ async def test_second_tool_round_is_executed_not_returned_as_answer(monkeypatch,
     assert all(r["tool_choice"] == "auto" for r in llm.requests)
 
 
+async def test_failed_call_keeps_the_models_found_before(monkeypatch):
+    results = [
+        {"unique_model_keys (bmkey)": ["1", "2"]},
+        {"status": "error", "message": "get_vcml_file failed"},
+    ]
+
+    async def execute_tool(name, args, auth0_token):
+        return results.pop(0)
+
+    monkeypatch.setattr(llms_service, "execute_tool", execute_tool)
+    llm = _install(
+        monkeypatch,
+        [
+            _completion(tool_calls=[_tool_call("c1", "fetch_biomodels", '{"owner": "schaff"}')]),
+            _completion(tool_calls=[_tool_call("c2", "get_vcml_file", '{"biomodel_id": "1"}')]),
+            _completion(content="Found two models."),
+        ],
+    )
+
+    _, bmkeys, _ = await get_response_with_tools(
+        [{"role": "user", "content": "describe models by schaff"}], "vk", MODEL
+    )
+
+    assert bmkeys == ["1", "2"]
+    assert "get_vcml_file failed" in llm.requests[2]["messages"][-1]["content"]
+
+
 async def test_round_cap_forces_a_text_answer(monkeypatch, fake_tool):
     endless = [
         _completion(tool_calls=[_tool_call(f"c{i}", "fetch_biomodels", '{"owner": "x"}')])
