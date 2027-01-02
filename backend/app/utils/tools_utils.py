@@ -211,8 +211,9 @@ def _tool_error(name: str, error: Exception) -> dict:
     else:
         reason = type(error).__name__
     return {
-        "error": f"{name} failed ({reason}). This is not an empty result: "
-        "do not tell the user that nothing was found."
+        "status": "error",
+        "message": f"{name} failed ({reason}). This is not an empty result: "
+        "do not tell the user that nothing was found.",
     }
 
 
@@ -227,8 +228,8 @@ async def execute_tool(name, args, auth0_token: str | None = None):
             logged-in user, if any. Forwarded to tools that support
             including the user's private/shared data.
     Returns:
-        The result of the function call, or a dict with an "error" message
-        if the call failed.
+        The result of the function call, or {"status": "error", "message": ...}
+        if the call failed, like the knowledge base functions.
     """
     try:
         if name == "fetch_biomodels":
@@ -263,7 +264,7 @@ async def execute_tool(name, args, auth0_token: str | None = None):
             return await fetch_publications()
 
         else:
-            return {"error": f"Unknown tool: {name}"}
+            return {"status": "error", "message": f"Unknown tool: {name}"}
 
     except Exception as e:
         logger.error(f"Tool {name} failed: {str(e)}", exc_info=True)

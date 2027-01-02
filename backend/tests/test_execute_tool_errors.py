@@ -64,8 +64,9 @@ async def test_vcell_failure_is_reported(monkeypatch, name, args):
 
     result = await execute_tool(name, args)
 
-    assert "503" in result["error"]
-    assert "secret-owner" not in result["error"]
+    assert result["status"] == "error"
+    assert "503" in result["message"]
+    assert "secret-owner" not in result["message"]
 
 
 async def test_connection_failure_is_reported(monkeypatch):
@@ -75,15 +76,15 @@ async def test_connection_failure_is_reported(monkeypatch):
 
     result = await execute_tool("fetch_biomodels", {"owner": "schaff"})
 
-    assert "ConnectError" in result["error"]
-    assert "10.0.0.1" not in result["error"]
+    assert "ConnectError" in result["message"]
+    assert "10.0.0.1" not in result["message"]
 
 
 async def test_invalid_arguments_name_the_field():
     result = await execute_tool("fetch_biomodels", {"category": "tutorials"})
 
-    assert "category" in result["error"]
-    assert "'tutorial'" in result["error"]
+    assert "category" in result["message"]
+    assert "'tutorial'" in result["message"]
 
 
 async def test_other_validation_errors_are_not_described(monkeypatch):
@@ -97,14 +98,14 @@ async def test_other_validation_errors_are_not_described(monkeypatch):
 
     result = await execute_tool("fetch_publications", {})
 
-    assert "ValidationError" in result["error"]
-    assert "private" not in result["error"]
+    assert "ValidationError" in result["message"]
+    assert "private" not in result["message"]
 
 
 async def test_unknown_tool_is_reported():
     result = await execute_tool("delete_biomodel", {})
 
-    assert "delete_biomodel" in result["error"]
+    assert "delete_biomodel" in result["message"]
 
 
 async def test_a_search_with_no_matches_is_not_an_error(monkeypatch):
@@ -120,4 +121,4 @@ async def test_a_search_with_no_matches_is_not_an_error(monkeypatch):
     result = await execute_tool("fetch_biomodels", {"owner": "nobody"})
 
     assert result["models_count"] == 0
-    assert "error" not in result
+    assert "status" not in result

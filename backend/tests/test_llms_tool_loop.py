@@ -149,7 +149,7 @@ async def test_second_tool_round_is_executed_not_returned_as_answer(monkeypatch,
 async def test_failed_call_keeps_the_models_found_before(monkeypatch):
     results = [
         {"unique_model_keys (bmkey)": ["1", "2"]},
-        {"error": "get_vcml_file failed"},
+        {"status": "error", "message": "get_vcml_file failed"},
     ]
 
     async def execute_tool(name, args, auth0_token):
