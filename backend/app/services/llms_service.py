@@ -96,6 +96,18 @@ async def get_llm_response(
     return response.choices[0].message.content
 
 
+def _parse_tool_arguments(arguments: str) -> dict | None:
+    """
+    The arguments of a tool call, or None if they are not a JSON object. Some
+    models send an empty string for a tool that takes no arguments.
+    """
+    try:
+        args = json.loads(arguments or "{}")
+    except (TypeError, ValueError):
+        return None
+    return args if isinstance(args, dict) else None
+
+
 async def get_response_with_tools(
     conversation_history: list[dict],
     virtual_key: str,
@@ -137,12 +149,29 @@ async def get_response_with_tools(
         if not tool_calls:
             break
 
-        messages.append(response_message.model_dump(exclude_none=True))
+        assistant_message = response_message.model_dump(exclude_none=True)
+        messages.append(assistant_message)
 
-        for tool_call in tool_calls:
+        for tool_call, sent_call in zip(tool_calls, assistant_message["tool_calls"]):
             # Extract the function name and arguments
             name = tool_call.function.name
-            args = json.loads(tool_call.function.arguments)
+            args = _parse_tool_arguments(tool_call.function.arguments)
+
+            if not args:
+                # Keep the history that goes back to the provider valid JSON.
+                sent_call["function"]["arguments"] = "{}"
+
+            if args is None:
+                logger.warning(f"Tool Call: {name} with invalid arguments")
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": "Error: the arguments were not a valid JSON object, "
+                        "so the tool did not run. Call it again with valid arguments.",
+                    }
+                )
+                continue
 
             logger.info(f"Tool Call: {name} with args: {args}")
 
